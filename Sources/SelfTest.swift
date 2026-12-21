@@ -139,6 +139,33 @@ enum SelfTest {
         expect(parsed.say == "Done" && parsed.actions.count == 1, "agent JSON reply parsing")
         expect(CatAgent.parse("just words").say == "just words", "plain-text agent reply")
 
+        // Day and night: sleepy at 2 am, lively at 8 am.
+        func share(at hour: CGFloat) -> (resting: CGFloat, active: CGFloat) {
+            let pet = PetBrain(start: CGPoint(x: 700, y: 80), world: World(floorY: 80, minX: 0, maxX: 1440, topY: 900), seed: 9)
+            pet.hour = hour
+            var spent: [PetBrain.State: CGFloat] = [:]
+            var t: CGFloat = 0
+            while t < 40 * 60 {
+                t += 1.0 / 30
+                pet.update(dt: 1.0 / 30, pointer: CGPoint(x: 720 + 600 * sin(t * 0.2), y: 400), world: World(floorY: 80, minX: 0, maxX: 1440, topY: 900))
+                spent[pet.state, default: 0] += 1.0 / 30
+            }
+            let total = spent.values.reduce(0, +)
+            let resting = ((spent[.loaf] ?? 0) + (spent[.sleep] ?? 0)) / total
+            let active = ((spent[.walk] ?? 0) + (spent[.run] ?? 0) + (spent[.jump] ?? 0)) / total
+            return (resting, active)
+        }
+        let night = share(at: 2), dawn = share(at: 8)
+        print(String(format: "Night (2 am): %.0f%% resting, %.0f%% on the move · Morning (8 am): %.0f%% resting, %.0f%% on the move",
+                     night.resting * 100, night.active * 100, dawn.resting * 100, dawn.active * 100))
+        expect(night.resting > dawn.resting + 0.2, "should rest much more at night")
+        expect(dawn.active > night.active * 2, "should move around much more in the morning")
+        let curve = PetBrain(start: .zero, world: world)
+        curve.hour = 3; let e3 = curve.energy
+        curve.hour = 8; let e8 = curve.energy
+        curve.hour = 21; let e21 = curve.energy
+        expect(e3 < 0.3 && e8 > 0.9 && e21 > e3 && e21 < e8, "energy curve: 3am \(e3), 8am \(e8), 9pm \(e21)")
+
         // German practice: marking answers
         let marks: [(String, String, VocabCheck.Verdict)] = [
             ("der Hund", "der Hund", .correct), ("Der hund", "der Hund", .correct), ("die Tuer", "die Tür", .correct),

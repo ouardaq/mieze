@@ -2,12 +2,13 @@
 
 *Mieze* (German for "kitty") is a little pixel-art cat that lives on your Mac. She walks along your Dock or across your menu bar, naps, chases your pointer, jumps, and stays on top of every window without ever getting in your way. She also helps out: a focus timer, reminders, quick notes, an optional AI chat, and five minutes of German vocabulary practice every day.
 
-![Mieze in a few of her poses](docs/poses.png)
+![Mieze waking up, running over, jumping and settling down for a nap](docs/demo.gif)
 
 ## Features
 
 - **A cat that lives on your screen.** She sits on top of the Dock or walks across the menu bar, and stays visible over full-screen apps and on every desktop. Clicks pass straight through her to whatever is underneath.
 - **Things to do with her.** Click to pet her (hearts!), drag her around and throw her, or let her nap. "Follow My Pointer" makes her trot after your mouse.
+- **She keeps her own hours.** Lively in the morning, with zoomies and jumps; steady through the day; yawning in the evening; mostly asleep at night. After every nap she has a good stretch.
 - **Eight coats.** Night (navy with a blue sheen, the default), Tuxedo, Black, Ginger, Grey, Midnight, Cream and Bubblegum, in pixel art or smooth style, at four sizes.
 - **Focus timer and reminders.** "Focus for 25 Minutes" and she naps while you work. Reminders make her chime, run over to your pointer and show the message in a speech bubble.
 - **Quick notes.** Type `note: buy milk`; she keeps them in her menu, and a click copies one.
@@ -93,11 +94,16 @@ Useful commands:
 ```bash
 build/Mieze.app/Contents/MacOS/Mieze --self-test             # simulates 45 minutes of cat life and checks everything
 build/Mieze.app/Contents/MacOS/Mieze --render-sheet out.png  # every pose and coat in one image
+build/Mieze.app/Contents/MacOS/Mieze --render-demo demo.gif  # the animated demo at the top of this README
 ```
+
+![Some of her poses, close up](docs/poses.png)
 
 ![Every pose and coat](docs/all-poses-and-coats.png)
 
-Releases are built by GitHub Actions: push a tag like `v1.0.1` and a universal `Mieze.zip` is attached to a new release.
+Every pull request is checked by GitHub Actions: Mieze is built for Apple silicon and Intel, the self-test runs, and fresh renders of the cat (the pose sheet and the demo GIF) are attached to the run under **Artifacts**, so you can see what a change looks like.
+
+Releases are built the same way: push a tag like `v1.0.1` and a universal `Mieze.zip` is attached to a new release.
 
 ## License
 

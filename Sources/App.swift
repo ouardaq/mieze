@@ -273,6 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if now - lastSecond >= 1 {
             lastSecond = now
             checkReminders()
+            let clock = Calendar.current.dateComponents([.hour, .minute], from: Date())
+            brain.hour = CGFloat(clock.hour ?? 12) + CGFloat(clock.minute ?? 0) / 60      // sleepy at night, lively in the morning
         }
         if now - lastNudgeCheck >= 30 {
             lastNudgeCheck = now

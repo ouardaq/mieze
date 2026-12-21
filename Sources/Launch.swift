@@ -13,6 +13,7 @@ enum MiezeApp {
         // Developer modes that draw or test without putting anything on screen.
         if let path = value(after: "--render-sheet") { exit(Preview.renderSheet(to: path) ? 0 : 1) }
         if let path = value(after: "--render-closeup") { exit(Preview.renderCloseup(to: path) ? 0 : 1) }
+        if let path = value(after: "--render-demo") { exit(Demo.render(to: path) ? 0 : 1) }
         if let path = value(after: "--render-icon") { exit(Preview.renderIconSet(to: path) ? 0 : 1) }
         if arguments.contains("--self-test") { exit(SelfTest.run() ? 0 : 1) }
         if let question = value(after: "--ask") {
