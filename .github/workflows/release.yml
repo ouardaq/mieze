@@ -1,0 +1,29 @@
+# Push a tag like v1.0.1 and this builds a universal Mieze.app and attaches it to a GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" Info.plist
+          ./build.sh --universal --no-install
+          build/Mieze.app/Contents/MacOS/Mieze --self-test
+          ditto -c -k --keepParent build/Mieze.app Mieze.zip
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Mieze.zip --title "Mieze $GITHUB_REF_NAME" --generate-notes
