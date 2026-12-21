@@ -13,7 +13,7 @@ struct World {
 /// pointer position, then read back where the pet is and what pose it's in.
 final class PetBrain {
     enum State: String, CaseIterable {
-        case idle, walk, run, loaf, sleep, happy, held, fall, land, jump
+        case idle, walk, run, loaf, sleep, happy, held, fall, land, jump, stretch
     }
 
     private enum Tune {
@@ -32,6 +32,22 @@ final class PetBrain {
 
     var scale: CGFloat = 1
     var followCursor = false
+    /// The local time of day in hours (14.5 = 2:30 pm). Nil means "daytime" (used by previews and tests).
+    var hour: CGFloat?
+
+    /// How lively the pet is at this time of day, 0 (deep night) … 1 (morning).
+    /// Bright-eyed in the morning, steady through the day, winding down in the evening, sleepy at night.
+    var energy: CGFloat {
+        guard let hour = hour else { return 0.8 }
+        let curve: [(CGFloat, CGFloat)] = [(0, 0.15), (5.5, 0.15), (6.5, 1), (10, 1), (11.5, 0.8), (19, 0.8),
+                                           (22, 0.35), (23, 0.2), (24, 0.15)]
+        let h = hour.truncatingRemainder(dividingBy: 24)
+        for i in 1..<curve.count where h <= curve[i].0 {
+            let (h0, e0) = curve[i - 1], (h1, e1) = curve[i]
+            return mix(e0, e1, (h - h0) / max(h1 - h0, 0.001))
+        }
+        return 0.15
+    }
 
     // MARK: What the rest of the app reads
 
@@ -77,6 +93,7 @@ final class PetBrain {
     private var pointerStillFor: CGFloat = 0
     private var lastPointer: CGPoint
     private var jumpLaunched = false
+    private var yawnAt: CGFloat = .infinity           // when (in state time) the next idle yawn starts
     private static let windup: CGFloat = 0.32       // seconds of wiggling before a jump
 
     init(start: CGPoint, world: World, seed: UInt64? = nil) {
@@ -139,7 +156,7 @@ final class PetBrain {
     func wake() {
         guard isResting else { return }
         awakeFor = 0
-        enter(.idle)
+        enter(.stretch)                           // a good stretch after every nap
     }
 
     /// Appear somewhere new and fall to the floor (used at launch and to hop between displays).
@@ -176,6 +193,7 @@ final class PetBrain {
 
         switch state {
         case .idle: updateIdle(dt, pointer)
+        case .stretch: updateStretch()
         case .walk, .run: updateMoving(dt, pointer)
         case .loaf: updateLoaf(pointer)
         case .sleep: updateSleep(dt, pointer)
@@ -205,10 +223,14 @@ final class PetBrain {
         case .idle:
             stateLength = dice.range(2, 6.5)
             behindFor = 0
+            yawnAt = dice.chance((1 - energy) * 0.55) ? dice.range(0.3, 1.2) : .infinity    // sleepy cats yawn
+        case .stretch:
+            stateLength = 1.7
         case .loaf:
             stateLength = napRequested ? 1 : dice.range(6, 14)
         case .sleep:
-            stateLength = deepSleep ? .infinity : dice.range(35, 80)
+            // Naps run much longer at night.
+            stateLength = deepSleep ? .infinity : dice.range(35, 80) * (0.5 + (1 - energy) * 3.5)
             emitClock = 0.8
             napRequested = false
         case .happy:
@@ -285,11 +307,21 @@ final class PetBrain {
             return
         }
         let roll = dice.unit()
-        if awakeFor > Tune.tiredAfter && roll < 0.5 {
+        let sleepy = 1 - energy
+        // Tired sooner at night; at night it also often just settles down again.
+        if awakeFor > Tune.tiredAfter * (0.35 + 2 * energy) && roll < 0.5 {
             enter(.loaf)
             return
         }
-        if roll < 0.12, startJump() { return }
+        if dice.chance(sleepy * 0.6) {
+            enter(.loaf)
+            return
+        }
+        if roll < 0.15 * energy, startJump() { return }
+        if energy > 0.9 && dice.chance(0.12) {                                 // morning zoomies
+            startMoving(.run, to: wanderTarget(from: 260, to: 800))
+            return
+        }
         switch roll {
         case ..<0.50:
             startMoving(.walk, to: wanderTarget(from: 70, to: 380))
@@ -305,7 +337,7 @@ final class PetBrain {
                 enter(.idle)
             }
         case ..<0.84:
-            enter(.loaf)
+            enter(dice.chance(1.2 - energy) ? .loaf : .idle)                 // mornings are for being up and about
         default:
             enter(.idle)
         }
@@ -412,7 +444,7 @@ final class PetBrain {
         guard stayOnGround() else { return }
         if startChasingIfNeeded(pointer) { return }
         guard stateTime >= stateLength else { return }
-        if napRequested || followCursor || awakeFor > Tune.tiredAfter || dice.chance(0.55) {
+        if napRequested || followCursor || awakeFor > Tune.tiredAfter || dice.chance(0.45 + (1 - energy) * 0.5) {
             enter(.sleep)
         } else {
             enter(.idle)
@@ -433,8 +465,13 @@ final class PetBrain {
         }
         if stateTime >= stateLength {
             awakeFor = 0
-            enter(.idle)
+            enter(.stretch)
         }
+    }
+
+    private func updateStretch() {
+        guard stayOnGround() else { return }
+        if stateTime >= stateLength { enter(.idle) }
     }
 
     private func updateHappy(_ dt: CGFloat) {
@@ -575,7 +612,26 @@ final class PetBrain {
 
         switch state {
         case .idle:
-            break
+            let y = stateTime - yawnAt
+            if y > 0 && y < 1.3 {                                  // a big yawn: eyes shut, mouth wide, head up
+                p.eyes = .happy
+                p.mouth = .open
+                p.headAngle = 0.18 * sin(.pi * y / 1.3)
+            }
+
+        case .stretch:
+            // Front paws reach forward, back end goes up, then it settles.
+            let t = clamp(stateTime / stateLength, 0, 1)
+            let amount = sin(.pi * min(1, t * 1.25))
+            p.bodyAngle += -0.26 * amount
+            p.legAngle = [-0.15 * amount, 0.75 * amount, -0.1 * amount, 0.85 * amount]
+            p.headDrop = 2.5 * amount
+            p.tailLift = 1
+            p.tailSway = 0.25 * sin(stateTime * 3)
+            if t > 0.15 && t < 0.7 {
+                p.eyes = .happy
+                p.mouth = .open
+            }
 
         case .walk:
             // Trot: diagonal legs move together.
@@ -687,10 +743,12 @@ final class PetBrain {
 
     /// For previews and tests: jump straight to a moment of a given state and return its pose.
     func previewPose(_ state: State, time: CGFloat = 0.3, gait: CGFloat = 0, tilt: CGFloat = 0,
-                     look: CGVector = .zero, blink: CGFloat = 0, dizzy: Bool = false, facing: CGFloat = 1) -> Pose {
+                     look: CGVector = .zero, blink: CGFloat = 0, dizzy: Bool = false, facing: CGFloat = 1,
+                     yawning: Bool = false) -> Pose {
+        self.yawnAt = yawning ? time - 0.6 : .infinity
         self.state = state
         self.stateTime = time
-        self.stateLength = state == .happy ? 1.8 : 2
+        self.stateLength = state == .happy ? 1.8 : state == .stretch ? 1.7 : 2
         self.clock = time
         self.gait = gait
         self.tilt = tilt

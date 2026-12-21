@@ -50,6 +50,8 @@ enum Preview {
         cells.append(Cell(label: "held · swung back", pose: brain.previewPose(.held, tilt: 0.3)))
         cells.append(Cell(label: "held · swung forward", pose: brain.previewPose(.held, tilt: 1.35)))
         cells.append(Cell(label: "falling", pose: brain.previewPose(.fall, tilt: -0.2)))
+        cells.append(Cell(label: "morning stretch", pose: brain.previewPose(.stretch, time: 0.6)))
+        cells.append(Cell(label: "sleepy yawn", pose: brain.previewPose(.idle, time: 1.2, yawning: true)))
         cells.append(Cell(label: "jump · wind-up", pose: brain.previewPose(.jump, time: 0.2)))
         cells.append(Cell(label: "jump · rising", pose: brain.previewPose(.jump, time: 0.45)))
         cells.append(Cell(label: "jump · coming down", pose: brain.previewPose(.jump, time: 0.8)))

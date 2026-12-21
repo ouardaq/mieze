@@ -1,0 +1,37 @@
+# Runs on every pull request (and every push to main): builds Mieze for Apple silicon and Intel,
+# runs the self-test, and attaches fresh renders of the cat so visual changes are easy to review.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (universal)
+        run: ./build.sh --universal --no-install
+
+      - name: Self-test
+        run: build/Mieze.app/Contents/MacOS/Mieze --self-test
+
+      - name: Render the cat
+        run: |
+          mkdir -p renders
+          build/Mieze.app/Contents/MacOS/Mieze --render-sheet renders/all-poses-and-coats.png
+          build/Mieze.app/Contents/MacOS/Mieze --render-demo renders/demo.gif
+
+      - name: Upload renders
+        uses: actions/upload-artifact@v4
+        with:
+          name: renders
+          path: renders/
