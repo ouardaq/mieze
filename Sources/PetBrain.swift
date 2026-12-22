@@ -32,6 +32,10 @@ final class PetBrain {
 
     var scale: CGFloat = 1
     var followCursor = false
+    /// Stands still and waits, because she has just asked you something.
+    var isWaiting = false {
+        didSet { if isWaiting && (state == .walk || state == .run) { enter(.idle) } }
+    }
     /// The local time of day in hours (14.5 = 2:30 pm). Nil means "daytime" (used by previews and tests).
     var hour: CGFloat?
 
@@ -57,6 +61,7 @@ final class PetBrain {
     private(set) var particles: [Particle] = []
 
     var isResting: Bool { state == .loaf || state == .sleep }
+    var isNappingOnRequest: Bool { isResting && (deepSleep || napRequested) }
     var isAirborne: Bool { state == .held || state == .fall || state == .jump }
 
     // MARK: Internals
@@ -142,6 +147,14 @@ final class PetBrain {
         dizzy = false
         startMoving(.run, to: x)
         cheerOnArrival = true
+    }
+
+    /// Wander over to a spot without any fuss: walking when it's near, trotting when it's far.
+    func strollOver(to x: CGFloat) {
+        guard !isAirborne else { return }
+        if isResting { awakeFor = 0 }
+        dizzy = false
+        startMoving(abs(x - position.x) > 260 * scale ? .run : .walk, to: x)
     }
 
     /// Curl up and sleep until woken.
@@ -290,7 +303,7 @@ final class PetBrain {
 
     /// In follow mode, run after the pointer once it gets far enough away.
     private func startChasingIfNeeded(_ pointer: CGPoint) -> Bool {
-        guard followCursor, !deepSleep else { return false }
+        guard followCursor, !deepSleep, !isWaiting else { return false }
         guard pointer.x >= world.minX - 1, pointer.x <= world.maxX + 1 else { return false }
         let patience: CGFloat = isResting ? 230 : 95
         guard abs(pointer.x - position.x) > patience * scale else { return false }
@@ -408,7 +421,7 @@ final class PetBrain {
             behindFor = 0
         }
 
-        if stateTime >= stateLength { chooseNextActivity(pointer) }
+        if stateTime >= stateLength && !isWaiting { chooseNextActivity(pointer) }
     }
 
     private func updateMoving(_ dt: CGFloat, _ pointer: CGPoint) {

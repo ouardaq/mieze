@@ -128,7 +128,7 @@ final class VocabStore {
 
     func practisedToday(now: Date = Date()) -> Bool { lastDay == Self.dayKey(now) }
 
-    /// Days in a row with a finished session; it only counts while today or yesterday was one of them.
+    /// Days in a row with a finished session or a few one-word answers; it only counts while today or yesterday was one of them.
     func streak(now: Date = Date()) -> Int {
         guard let last = lastDay else { return 0 }
         let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
@@ -176,9 +176,14 @@ final class VocabStore {
     }
 
     /// Records the first answer to a card in a session and schedules when it comes back.
-    func grade(_ id: UUID, correct: Bool, now: Date = Date()) {
+    /// Picking the meaning from a list is easier than typing the German, so it moves a word along more slowly
+    /// and never to the longest waits.
+    func grade(_ id: UUID, correct: Bool, picked: Bool = false, now: Date = Date()) {
         guard let i = cards.firstIndex(where: { $0.id == id }) else { return }
-        if correct {
+        if correct && picked {
+            cards[i].right += 1
+            cards[i].box = max(cards[i].box, min(cards[i].box + 1, Self.highestPickedBox))
+        } else if correct {
             cards[i].right += 1
             // A brand-new word you already know skips ahead a little.
             cards[i].box = min(cards[i].box + (cards[i].isNew ? 2 : 1), Self.intervals.count - 1)
@@ -188,6 +193,76 @@ final class VocabStore {
         }
         cards[i].due = calendar.date(byAdding: .day, value: Self.intervals[cards[i].box], to: startOfDay(now))
         save()
+    }
+
+    // MARK: One-word moments
+
+    static let highestPickedBox = 4                      // 14 days
+
+    /// How many one-word questions were answered, and ignored in a row, on a day.
+    func momentsOn(_ day: Date) -> (answered: Int, ignored: Int) {
+        guard defaults.string(forKey: "vocabMomentDay") == Self.dayKey(day) else { return (0, 0) }
+        return (defaults.integer(forKey: "vocabMomentsAnswered"), defaults.integer(forKey: "vocabMomentsIgnored"))
+    }
+
+    private func setMoments(_ value: (answered: Int, ignored: Int), on day: Date) {
+        defaults.set(Self.dayKey(day), forKey: "vocabMomentDay")
+        defaults.set(value.answered, forKey: "vocabMomentsAnswered")
+        defaults.set(value.ignored, forKey: "vocabMomentsIgnored")
+    }
+
+    /// The next single word to ask: whatever is most overdue, otherwise something new.
+    func nextMoment(now: Date = Date()) -> VocabCard? {
+        cards.filter { isDue($0, now: now) }.min { ($0.due ?? .distantPast, $0.box) < ($1.due ?? .distantPast, $1.box) }
+            ?? newWordOrder().first
+    }
+
+    /// Three meanings, one of them right. The wrong ones are the same kind of word, near the same level,
+    /// and never share a word with the right one, so there's only one good answer.
+    func meanings(for card: VocabCard) -> (options: [String], answer: Int)? {
+        let taken = Self.keywords(card.en), kind = Self.kind(card), rank = Self.rank(card.level)
+        var used = [taken], wrong: [String] = []
+        let others = cards.filter { $0.id != card.id && $0.de != card.de }.shuffled()
+        func distance(_ other: VocabCard) -> Int {
+            (Self.kind(other) == kind ? 0 : 10) + abs(Self.rank(other.level) - rank)
+        }
+        for other in others.enumerated().sorted(by: { (distance($0.element), $0.offset) < (distance($1.element), $1.offset) }).map(\.element) {
+            let words = Self.keywords(other.en)
+            guard !words.isEmpty, used.allSatisfy({ $0.isDisjoint(with: words) }) else { continue }
+            used.append(words)
+            wrong.append(other.en)
+            if wrong.count == 2 { break }
+        }
+        guard wrong.count == 2 else { return nil }
+        let answer = Int.random(in: 0...2)
+        wrong.insert(card.en, at: answer)
+        return (wrong, answer)
+    }
+
+    private static func kind(_ card: VocabCard) -> Int {
+        VocabCheck.needsArticle(card.de) ? 0 : card.en.lowercased().hasPrefix("to ") ? 1 : 2
+    }
+
+    private static func keywords(_ english: String) -> Set<String> {
+        let words = Set(VocabCheck.fold(english).split(separator: " ").map(String.init))
+        let small: Set<String> = ["to", "a", "an", "the", "of", "sth", "sb", "something", "someone"]
+        let telling = words.subtracting(small)
+        return telling.isEmpty ? words : telling
+    }
+
+    /// Records an answer. Returns true when it's the one that makes today count for the streak.
+    func answerMoment(_ id: UUID, correct: Bool, now: Date = Date()) -> Bool {
+        grade(id, correct: correct, picked: true, now: now)
+        let today = momentsOn(now)
+        setMoments((today.answered + 1, 0), on: now)
+        guard today.answered + 1 >= MomentPlan.forStreak, !practisedToday(now: now) else { return false }
+        finishDay(now: now)
+        return true
+    }
+
+    func ignoreMoment(now: Date = Date()) {
+        let today = momentsOn(now)
+        setMoments((today.answered, today.ignored + 1), on: now)
     }
 
     // MARK: Adding words

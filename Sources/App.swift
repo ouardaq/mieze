@@ -79,7 +79,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     ]
 
     private let verbose: Bool
-    private let defaults = UserDefaults.standard
+    /// Everything is saved here; the scripted tests use a throwaway copy instead of your settings.
+    private let defaults: UserDefaults = {
+        let suite = "io.github.ouardaq.mieze.test.\(getpid())"
+        guard CommandLine.arguments.contains("--test-data"), let test = UserDefaults(suiteName: suite) else { return .standard }
+        UserDefaults().removePersistentDomain(forName: suite)
+        return test
+    }()
     private var brain: PetBrain!
     private var panel: PetPanel!
     private var view: PetView!
@@ -89,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var currentCoat = Coat.all[0]
 
     // Helping out
-    private let store = HelperStore()
+    private lazy var store = HelperStore(defaults: defaults)
     private let agent = CatAgent()
     private var bubble: SpeechBubble!
     private let prompt = PromptBox()
@@ -97,9 +103,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var focusMinutes: Int?          // shown in the menu bar while a focus timer runs
 
     // German practice
-    private let vocab = VocabStore()
+    private lazy var vocab = VocabStore(defaults: defaults)
     private lazy var practice = makePractice()
     private var lastNudgeCheck: TimeInterval = 0
+    private lazy var moment = makeMoment()
+    private let voice = GermanVoice()
+    private var momentComing: VocabCard?        // she's on her way over with this word
+    private var momentDeadline: TimeInterval = 0
+    private let launched = ProcessInfo.processInfo.systemUptime
     private var alreadyKnown: [String] = []     // words Claude tried to add that were already in the deck
 
     private var lastTick: TimeInterval = 0
@@ -152,6 +163,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set { defaults.set(newValue, forKey: "vocabLastNudge") }
     }
 
+    /// How many one-word questions a day, 0 for none.
+    private var momentsPerDay: Int {
+        get { defaults.object(forKey: "vocabMomentsPerDay") as? Int ?? 5 }
+        set { defaults.set(newValue, forKey: "vocabMomentsPerDay") }
+    }
+
+    private var lastMoment: Date? {
+        get { defaults.object(forKey: "vocabLastMoment") as? Date }
+        set { defaults.set(newValue, forKey: "vocabLastMoment") }
+    }
+
+    private var speaksGerman: Bool {
+        get { defaults.object(forKey: "vocabSpeak") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "vocabSpeak") }
+    }
+
     /// Size while living in the menu bar: -1 shrinks to fit inside the bar, otherwise an index into `sizes`.
     private var menuBarSizeIndex: Int {
         get { defaults.object(forKey: "menuBarSize") as? Int ?? -1 }
@@ -200,6 +227,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--test-practice") {       // for testing: a scripted session
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.runScriptedPractice(step: 0) }
         }
+        if CommandLine.arguments.contains("--test-typing") {         // for testing: real key presses in the practice card
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.runTypingTest() }
+        }
+        if CommandLine.arguments.contains("--test-moment") {         // for testing: one-word questions, clicked
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.runMomentTest(step: 0) }
+        }
         if CommandLine.arguments.contains("--demo-nudge") {          // for testing: the German nudge right away
             lastNudge = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.nudgeForGerman() }
@@ -247,6 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         panel.setContentSize(CGSize(width: Rig.canvas.width * brain.scale, height: Rig.canvas.height * brain.scale))
         bubble.level = panel.level
+        moment.level = panel.level
     }
 
     /// The biggest size at which a standing pet (about 60 design units tall) fits inside the menu bar.
@@ -279,7 +313,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if now - lastNudgeCheck >= 30 {
             lastNudgeCheck = now
             checkGermanNudge()
+            checkMoment()
         }
+        if momentComing != nil { arriveWithMoment(now) }
 
         // The window only catches clicks while the pointer is actually on the pet.
         let catchClicks = mouseIsDown || brain.hitTest(pointer)
@@ -319,6 +355,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if origin != panel.frame.origin { panel.setFrameOrigin(origin) }
         view.show(pose: brain.pose, coat: currentCoat, particles: brain.particles, scale: scale, pixel: pixelArt)
 
+        if moment.isOpen, let screen = screen(around: brain.position) {
+            let head = CGPoint(x: brain.position.x, y: brain.position.y + 66 * scale)
+            moment.follow(headTop: head, feet: brain.position, within: screen.visibleFrame)
+        }
         if bubble.isVisible, let screen = screen(around: brain.position) {
             let head = CGPoint(x: brain.position.x + 13 * brain.facing * scale, y: brain.position.y + 64 * scale)
             // In the menu bar there's no room above the cat, so the bubble hangs below it instead.
@@ -453,6 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let count = vocab.session(shuffle: false).count
             addItem(to: menu, "Practice German 🇩🇪 (\(count) words, 5 min)", #selector(startPractice))
         }
+        addItem(to: menu, "One Quick Word", #selector(askOneWord))
         let germanMenu = NSMenu()
         germanMenu.addItem(withTitle: "\(vocab.cards.count) words · \(vocab.learnedCount) learned · \(vocab.dueCount()) due today",
                            action: nil, keyEquivalent: "").isEnabled = false
@@ -475,6 +516,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let levelItem = NSMenuItem(title: "New Words From", action: nil, keyEquivalent: "")
         levelItem.submenu = levelMenu
         germanMenu.addItem(levelItem)
+        let momentMenu = NSMenu()
+        for (count, title) in [(3, "3 a day"), (5, "5 a day"), (8, "8 a day"), (0, "Never")] {
+            let item = addItem(to: momentMenu, title, #selector(pickMoments(_:)))
+            item.tag = count
+            item.state = count == momentsPerDay ? .on : .off
+        }
+        if momentsPerDay > 0 {
+            momentMenu.addItem(.separator())
+            let status = Quiet.reason().map { "Quiet now: \($0)" } ?? "\(vocab.momentsOn(Date()).answered) answered today"
+            momentMenu.addItem(withTitle: status, action: nil, keyEquivalent: "").isEnabled = false
+        }
+        let momentItem = NSMenuItem(title: "Quick Words", action: nil, keyEquivalent: "")
+        momentItem.submenu = momentMenu
+        germanMenu.addItem(momentItem)
+        addItem(to: germanMenu, "Say Quick Words Aloud", #selector(toggleSpeech)).state = speaksGerman ? .on : .off
         let nudgeMenu = NSMenu()
         for (hour, title) in [(9, "Morning (9:00)"), (13, "Lunch (13:00)"), (18, "Evening (18:00)"), (21, "Night (21:00)"), (-1, "Never")] {
             let item = addItem(to: nudgeMenu, title, #selector(pickNudgeHour(_:)))
@@ -629,6 +685,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Says something in a bubble over the cat's head.
     func say(_ text: String, seconds: TimeInterval? = nil, onClick: (() -> Void)? = nil) {
+        dropMoment()
         bubble.show(text, seconds: seconds, onClick: onClick)
         refreshWindow()
     }
@@ -636,6 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func openPrompt(_ placeholder: String, submit: @escaping (String) -> Void) {
         guard let screen = screen(around: brain.position) else { return }
         let head = CGPoint(x: brain.position.x, y: brain.position.y + 64 * brain.scale)
+        dropMoment()
         bubble.hide()
         prompt.show(placeholder: placeholder, above: head, within: screen.visibleFrame, submit: submit)
     }
@@ -853,6 +911,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         guard let screen = screen(around: brain.position) else { return }
+        dropMoment()
         bubble.hide()
         prompt.close()
         if brain.isResting && store.focus == nil { brain.wake() }
@@ -923,10 +982,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Once a day, from the chosen hour, the cat asks you to practise (again every 90 minutes until you do, until 23:00).
     private func checkGermanNudge(now: Date = Date()) {
-        guard nudgeHour >= 0, !vocab.practisedToday(now: now), !practice.isOpen, !prompt.isOpen, store.focus == nil else { return }
+        guard nudgeHour >= 0, !vocab.practisedToday(now: now), !practice.isOpen, !prompt.isOpen, store.focus == nil,
+              !moment.isOpen, momentComing == nil else { return }
         let hour = Calendar.current.component(.hour, from: now)
         guard hour >= nudgeHour, hour < 23 else { return }
         if let last = lastNudge, now.timeIntervalSince(last) < 90 * 60 { return }
+        guard Quiet.reason() == nil else { return }
         nudgeForGerman()
     }
 
@@ -940,6 +1001,130 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let line = streak > 0 ? "Keep your 🔥 \(streak)-day streak going!" : "Just 5 minutes."
         say("Zeit für Deutsch! 🇩🇪 \(count) words are waiting. \(line)\nClick me to start.", seconds: 60) { [weak self] in
             self?.startPractice()
+        }
+    }
+
+    // MARK: - One-word moments
+
+    private func makeMoment() -> MomentCard {
+        let card = MomentCard()
+        card.onAnswer = { [weak self] word, right in
+            guard let self = self else { return }
+            let madeTheDay = self.vocab.answerMoment(word.id, correct: right)
+            if self.speaksGerman && !Quiet.microphoneInUse() { self.voice.say(word.de) }
+            if right { self.brain.pet() }
+            if madeTheDay {
+                let streak = self.vocab.streak()
+                DispatchQueue.main.asyncAfter(deadline: .now() + (right ? 2.4 : 4.2)) { [weak self] in
+                    self?.say("That's \(MomentPlan.forStreak) words today, so today counts! 🔥 \(streak) day\(streak == 1 ? "" : "s")")
+                }
+            }
+        }
+        card.onClose = { [weak self] outcome in
+            self?.brain.isWaiting = false
+            if outcome == .ignored { self?.vocab.ignoreMoment() }
+        }
+        return card
+    }
+
+    /// Every half minute: is this a good time for a word? Only while you're at the Mac, not mid-sentence, and not busy.
+    private func checkMoment(now: Date = Date()) {
+        let today = vocab.momentsOn(now)
+        guard MomentPlan(perDay: momentsPerDay).isTime(now: now, answered: today.answered, ignored: today.ignored, last: lastMoment,
+                                                       running: ProcessInfo.processInfo.systemUptime - launched),
+              store.focus == nil, momentComing == nil, !moment.isOpen, !practice.isOpen, !prompt.isOpen, !bubble.isVisible,
+              !agent.isBusy, !mouseIsDown, !brain.isAirborne, !brain.isNappingOnRequest else { return }
+        func idle(_ type: CGEventType) -> TimeInterval { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: type) }
+        let typing = idle(.keyDown)
+        guard typing > 4, min(typing, idle(.mouseMoved), idle(.scrollWheel)) < 60, Quiet.reason() == nil else { return }
+        bringMoment()
+    }
+
+    @objc private func askOneWord() {
+        if practice.isOpen {
+            practice.focus()
+            return
+        }
+        guard !moment.isOpen, momentComing == nil else { return }
+        if !bringMoment() { say("No words to ask right now: you're all caught up! 📚") }
+    }
+
+    @discardableResult
+    private func bringMoment() -> Bool {
+        guard let word = vocab.nextMoment() else { return false }
+        lastMoment = Date()
+        bubble.hide()
+        momentComing = word
+        momentDeadline = ProcessInfo.processInfo.systemUptime + 6
+        let pointer = NSEvent.mouseLocation
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }), !screen.frame.contains(brain.position), !brain.isAirborne {
+            brain.drop(at: CGPoint(x: pointer.x, y: screen.frame.maxY - 2))
+        } else {
+            brain.strollOver(to: pointer.x)
+        }
+        return true
+    }
+
+    /// Shows the card once she's there, or wherever she's got to after a few seconds.
+    private func arriveWithMoment(_ now: TimeInterval) {
+        guard let word = momentComing, !brain.isAirborne, !mouseIsDown else { return }
+        let onTheWay = brain.state == .walk || brain.state == .run || brain.state == .land
+        guard !onTheWay || now >= momentDeadline else { return }
+        momentComing = nil
+        guard let question = vocab.meanings(for: word) else { return }
+        brain.isWaiting = true
+        moment.show(word, meanings: question.options, answer: question.answer)
+        refreshWindow()
+    }
+
+    /// Something else needs the space over her head.
+    private func dropMoment() {
+        momentComing = nil
+        moment.interrupt()
+    }
+
+    @objc private func pickMoments(_ sender: NSMenuItem) {
+        momentsPerDay = sender.tag
+        say(sender.tag == 0 ? "Okay, no more quick words." : "I'll bring you up to \(sender.tag) quick words a day. 🇩🇪")
+    }
+
+    @objc private func toggleSpeech() {
+        speaksGerman.toggle()
+        if speaksGerman { voice.say("Hallo! Ich bin Mieze.") }
+    }
+
+    private func runTypingTest() {
+        startPractice()
+        let answers: [String?] = [nil, "xyz", nil]
+        for (i, answer) in answers.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6 + Double(i) * 1.4) { [weak self] in
+                guard let self = self else { return }
+                print("typing test:", self.practice.testType(answer))
+                if answer != nil { _ = self.practice.testType("") }       // Return again moves on from a wrong answer
+                if i == answers.count - 1 { NSApp.terminate(nil) }
+                fflush(stdout)
+            }
+        }
+    }
+
+    private func runMomentTest(step: Int) {
+        guard step < 3 else {
+            let today = vocab.momentsOn(Date())
+            print("moment test: answered \(today.answered), counts for today: \(vocab.practisedToday()), streak \(vocab.streak())")
+            fflush(stdout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { NSApp.terminate(nil) }
+            return
+        }
+        askOneWord()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7.5) { [weak self] in
+            guard let self = self else { return }
+            let folder = ProcessInfo.processInfo.environment["MIEZE_TEST_PICTURES"]
+            if let folder = folder { self.moment.testPicture(to: "\(folder)/moment-\(step)-asked.png") }
+            let still = self.brain.position.x
+            print("moment test:", self.moment.testClick(right: step != 1), "| she waits: \(self.brain.isWaiting) at \(Int(still))")
+            if let folder = folder { self.moment.testPicture(to: "\(folder)/moment-\(step)-answered.png") }
+            fflush(stdout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.6) { [weak self] in self?.runMomentTest(step: step + 1) }
         }
     }
 
