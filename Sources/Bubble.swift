@@ -9,7 +9,7 @@ private final class BubblePanel: NSPanel {
 }
 
 /// The rounded white bubble with a little tail pointing at the cat.
-private final class BubbleView: NSView {
+final class BubbleView: NSView {
     var tailUp = false
     var tailX: CGFloat = 0
     var onClick: (() -> Void)?

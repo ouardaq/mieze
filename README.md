@@ -12,7 +12,10 @@
 - **Eight coats.** Night (navy with a blue sheen, the default), Tuxedo, Black, Ginger, Grey, Midnight, Cream and Bubblegum, in pixel art or smooth style, at four sizes.
 - **Focus timer and reminders.** "Focus for 25 Minutes" and she naps while you work. Reminders make her chime, run over to your pointer and show the message in a speech bubble.
 - **Quick notes.** Type `note: buy milk`; she keeps them in her menu, and a click copies one.
-- **Daily German practice 🇩🇪.** About 390 words from A1 to C1, with spaced repetition: words you know come back later and later, words you miss come back tomorrow. You type the German (umlauts as ae, oe, ue and ss work too, and der/die/das counts). She reminds you once a day and keeps a streak. Add your own words any time.
+- **Quick German words 🇩🇪.** A few times a day she strolls over with one German word and three meanings. One click, and she says the word aloud and wanders off. Three answers in a day keep your streak going. She never takes your keyboard, gives up for the day if you ignore her three times, and stays away during focus timers, while your microphone is in use (calls), and during full-screen videos or presentations. She can't tell that you're sharing your screen if your microphone is off.
+
+  ![A quick word: asked, answered right, answered wrong](docs/quick-word.png)
+- **Five minutes of German practice.** About 390 words from A1 to C1, with spaced repetition: words you know come back later and later, words you miss come back tomorrow. You type the German (umlauts as ae, oe, ue and ss work too, and der/die/das counts). She reminds you once a day and keeps a streak. Add your own words any time.
 - **Optional AI chat.** Double-click her to ask anything or give instructions ("remind me at 6pm to call mom", "add 10 B2 words about work to my German"). This uses [Claude Code](https://claude.com/claude-code) if you have it installed (see below).
 
 Everything is stored on your Mac. No accounts, no tracking.
@@ -62,6 +65,9 @@ Right-click Mieze, or click the cat icon in the menu bar, for her menu.
 | Practise German | **Practice German**, or click her daily "Zeit für Deutsch!" bubble |
 | Add German words | **German Words → Add Words…**, e.g. `der Löffel = spoon; langsam = slow` |
 | Choose word levels | **German Words → New Words From** (mixed A1–C1, or one level) |
+| Get one German word now | **One Quick Word** |
+| Choose how many quick words a day, or none | **German Words → Quick Words** |
+| Turn the spoken words on or off | **German Words → Say Quick Words Aloud** |
 | Change when she nudges you | **German Words → Daily Reminder** |
 | Live in the menu bar | **Live in the Menu Bar** (Size → Fit the Menu Bar keeps her tiny) |
 
@@ -87,6 +93,7 @@ The code is plain Swift and AppKit, with no dependencies. The cat is drawn by co
 | `Pose.swift` | the skeleton and the coats |
 | `App.swift` | windows and menus |
 | `Vocab.swift` and `VocabPanel.swift` | German practice |
+| `Moments.swift` | Quick German words: when to ask, when to stay quiet, the card, the voice |
 | `Helpers.swift` | notes, reminders and the AI agent |
 
 Useful commands:

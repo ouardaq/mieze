@@ -257,6 +257,21 @@ final class VocabPractice: NSObject, NSTextFieldDelegate {
         return report
     }
 
+    /// For --test-typing: sends real key presses through the window and reports what came of them.
+    func testType(_ text: String?) -> String {
+        guard isOpen, position < queue.count else { return "closed" }
+        let wanted = text ?? VocabCheck.answers(current.de)[0]
+        let state = "has keyboard: \(panel.isKeyWindow)"
+        for character in wanted.map(String.init) + ["\r"] {
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: panel.windowNumber, context: nil, characters: character,
+                                            charactersIgnoringModifiers: character, isARepeat: false, keyCode: character == "\r" ? 36 : 0) {
+                panel.sendEvent(event)
+            }
+        }
+        return "\(state) | pressed keys \"\(wanted)\" ⏎ | box shows \"\(field.stringValue)\" → \(feedback.stringValue)"
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if selector == #selector(NSResponder.cancelOperation(_:)) {
             stopEarly()

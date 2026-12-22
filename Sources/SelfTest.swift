@@ -217,6 +217,55 @@ enum SelfTest {
         expect(pairs.pairs.count == 2 && pairs.unpaired == ["Schmetterling"], "parsing added words")
         UserDefaults().removePersistentDomain(forName: suite)
 
+        // One-word moments: every word gets three different meanings with one right answer
+        let quick = VocabStore(defaults: UserDefaults(suiteName: suite)!)
+        for card in quick.cards {
+            guard let question = quick.meanings(for: card) else {
+                expect(false, "no meanings to offer for \(card.de)")
+                continue
+            }
+            expect(question.options.count == 3 && Set(question.options).count == 3 && question.options[question.answer] == card.en,
+                   "bad choices for \(card.de): \(question.options)")
+        }
+        let asked = quick.nextMoment(now: day1)!
+        expect(asked.isNew, "with nothing due, a moment should bring a new word")
+        expect(!quick.answerMoment(asked.id, correct: true, now: day1), "one answer shouldn't count as practising")
+        expect(quick.cards.first { $0.id == asked.id }?.box == 1, "picking the meaning moves a new word up one step")
+        expect(quick.nextMoment(now: day1)?.id != asked.id, "the same word shouldn't be asked twice in a day")
+        expect(quick.nextMoment(now: day2)?.id == asked.id, "yesterday's word should be asked again first")
+        for _ in 0..<8 { quick.grade(asked.id, correct: true, picked: true, now: day1) }
+        expect(quick.cards.first { $0.id == asked.id }?.box == VocabStore.highestPickedBox, "picking shouldn't reach the longest waits")
+        for _ in 0..<8 { quick.grade(asked.id, correct: true, now: day1) }
+        quick.grade(asked.id, correct: true, picked: true, now: day1)
+        expect(quick.cards.first { $0.id == asked.id }?.box == VocabStore.intervals.count - 1, "picking shouldn't set a typed word back")
+        _ = quick.answerMoment(quick.nextMoment(now: day1)!.id, correct: false, now: day1)
+        expect(quick.answerMoment(quick.nextMoment(now: day1)!.id, correct: true, now: day1) && quick.practisedToday(now: day1),
+               "the third answer should make the day count")
+        expect(quick.momentsOn(day1).answered == 3 && quick.momentsOn(day2).answered == 0, "answers are counted per day")
+        UserDefaults().removePersistentDomain(forName: suite)
+
+        // …and they come at sensible times
+        let plan = MomentPlan(perDay: 5)
+        func ask(_ hour: Int, answered: Int = 0, ignored: Int = 0, minutesAgo: Double? = nil, running: TimeInterval = 3600) -> Bool {
+            let now = Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 2, hour: hour, minute: 5))!
+            return plan.isTime(now: now, answered: answered, ignored: ignored, last: minutesAgo.map { now.addingTimeInterval(-$0 * 60) }, running: running)
+        }
+        expect(ask(9) && ask(21) && !ask(8) && !ask(22) && !ask(2), "moments only between 9:00 and 22:00")
+        expect(!ask(12, minutesAgo: 60) && ask(12, minutesAgo: 90), "moments are spread out")
+        expect(!ask(12, answered: 5) && !ask(12, ignored: 3) && !ask(12, running: 60), "moments stop when done, ignored, or just launched")
+        expect(!MomentPlan(perDay: 0).isTime(now: day1, answered: 0, ignored: 0, last: nil, running: 3600), "\"Never\" means never")
+
+        // She stands still while she waits for an answer
+        let waiting = PetBrain(start: CGPoint(x: 700, y: 80), world: world, seed: 5)
+        waiting.hour = 8
+        for _ in 0..<60 { waiting.update(dt: 1.0 / 30, pointer: CGPoint(x: 900, y: 400), world: world) }
+        waiting.strollOver(to: 900)
+        for _ in 0..<30 { waiting.update(dt: 1.0 / 30, pointer: CGPoint(x: 900, y: 400), world: world) }
+        waiting.isWaiting = true
+        let spot = waiting.position.x
+        for _ in 0..<(60 * 30) { waiting.update(dt: 1.0 / 30, pointer: CGPoint(x: 200, y: 400), world: world) }
+        expect(waiting.position.x == spot && waiting.state == .idle, "she should stand still while waiting, but moved \(waiting.position.x - spot) (\(waiting.state))")
+
         let summary = PetBrain.State.allCases
             .map { "\($0.rawValue) \(Int(seconds[$0] ?? 0))s" }
             .joined(separator: ", ")
